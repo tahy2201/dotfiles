@@ -24,11 +24,23 @@ fi
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
 # ponytail: push するのは現在の HEAD とみなす。`git push origin <別ブランチ>` はレビュー範囲がずれる
+# base は PR → gh-merge-base（gh pr create と同じ設定。既定のブランチ以外に積むときに設定する）→ origin の既定のブランチの順に決める
 base=$(gh pr view --json baseRefName -q .baseRefName 2>/dev/null)
-base=${base:-main}
+base=${base:-$(git config --get "branch.$(git branch --show-current).gh-merge-base")}
+base=${base:-$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')}
 git fetch -q origin "$base" 2>/dev/null
 range="origin/$base...HEAD"
-[ -z "$(git diff --name-only "$range" 2>/dev/null)" ] && exit 0
+# 範囲を作れないときは、レビューせずに通さず止める（fail-closed）
+if ! changed=$(git diff --name-only "$range" 2>&1); then
+  if [ -z "$base" ]; then
+    echo "rv ゲートが push を止めた: base のブランチを決められない（PR も gh-merge-base も origin/HEAD も無い）。git remote set-head origin -a で origin/HEAD を設定するか、既定のブランチ以外に積むなら git config branch.$(git branch --show-current).gh-merge-base <base> を設定すること。" >&2
+  else
+    echo "rv ゲートが push を止めた: レビューの範囲（${range}）を作れない。既定のブランチ以外に積むなら git config branch.$(git branch --show-current).gh-merge-base <base> を設定すること。" >&2
+  fi
+  echo "$changed" >&2
+  exit 2
+fi
+[ -z "$changed" ] && exit 0
 
 log_dir=~/.claude/rv-logs
 mkdir -p "$log_dir"
